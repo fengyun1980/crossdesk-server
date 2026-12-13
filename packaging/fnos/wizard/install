@@ -28,7 +28,7 @@
             "message": "请输入管理员密码"
           },
           {
-            "pattern": "^.{8,}$",
+            "min": 8,
             "message": "至少 8 位"
           }
         ]
@@ -37,13 +37,7 @@
         "type": "text",
         "field": "wizard_external_ip",
         "label": "公网 IP（可选）",
-        "initValue": "",
-        "rules": [
-          {
-            "pattern": "^$|^[0-9a-fA-F:.]+$",
-            "message": "填写 IPv4 / IPv6 地址，或留空"
-          }
-        ]
+        "initValue": ""
       }
     ]
   }

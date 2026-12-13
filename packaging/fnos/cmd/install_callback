@@ -8,13 +8,22 @@ VAR="${TRIM_PKGVAR:-}"
 DATA="$VAR/data"
 LOG="$VAR/logs"
 ENV_FILE="$ETC/crossdesk.env"
+TRACE="$VAR/install.log"
+
+log() {
+  echo "$(date '+%Y-%m-%d %H:%M:%S') - $*" >> "$TRACE" 2>/dev/null
+}
 
 fail() {
+  log "ERROR: $1"
   echo "$1" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
   exit 1
 }
 
 [ -n "$APP" ] && [ -n "$ETC" ] && [ -n "$VAR" ] || fail "缺少应用目录环境变量"
+
+mkdir -p "$VAR" 2>/dev/null
+log "install start: APP=$APP ETC=$ETC VAR=$VAR uid=${TRIM_UID:-none}"
 
 mkdir -p "$DATA/db" "$DATA/certs" "$LOG/coturn" "$VAR/run" || fail "无法创建应用数据目录"
 
@@ -25,7 +34,12 @@ if [ -f "$ENV_FILE" ]; then
 fi
 
 detect_ip() {
-  ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}'
+  local ip=""
+  ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}')"
+  [ -n "$ip" ] || ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  [ -n "$ip" ] || ip="$(ip -4 -o addr show scope global 2>/dev/null | awk 'NR==1{split($4,a,"/"); print a[1]}')"
+  [ -n "$ip" ] || ip="127.0.0.1"
+  echo "$ip"
 }
 
 admin_user="${wizard_admin_username:-${ADMIN_USERNAME:-admin}}"
@@ -37,9 +51,9 @@ if [ -z "$admin_pass" ]; then
 fi
 secret="${COTURN_AUTH_SECRET:-$(openssl rand -hex 32)}"
 internal_ip="${INTERNAL_IP:-$(detect_ip)}"
-[ -n "$internal_ip" ] || fail "无法自动识别本机 IP，请在安装向导中填写公网 IP 或检查网络"
 public_ip="${wizard_external_ip:-${EXTERNAL_IP:-$internal_ip}}"
 [ -n "$public_ip" ] || public_ip="$internal_ip"
+log "network: internal=$internal_ip public=$public_ip"
 
 umask 077
 {
@@ -56,28 +70,52 @@ umask 077
 } > "$ENV_FILE.tmp" || fail "无法写入 $ENV_FILE"
 mv "$ENV_FILE.tmp" "$ENV_FILE"
 umask 022
+log "env written"
 
+if [ ! -s "$DATA/certs/api.crossdesk.cn_bundle.crt" ] || [ ! -s "$DATA/certs/api.crossdesk.cn.key" ]; then
+  if ! bash "$APP/certs/generate_certs.sh" "$public_ip" "$DATA/certs" "$internal_ip" >> "$TRACE" 2>&1; then
+    fail "自签证书生成失败，详见 $TRACE"
+  fi
+  log "certificates generated"
+fi
+
+# The server hardcodes /var/lib/crossdesk and /var/log/crossdesk. Prefer links
+# into the app data directory, but never fail the install over them: an existing
+# directory (or a restricted environment) can still be used directly.
 link_path() {
   local target="$1" source="$2"
   if [ -L "$target" ]; then
-    [ "$(readlink "$target")" = "$source" ] && return 0
-    rm -f "$target" || fail "无法移除旧链接 $target"
+    if [ "$(readlink "$target")" = "$source" ]; then
+      log "link ok: $target"
+      return 0
+    fi
+    rm -f "$target" 2>/dev/null
   elif [ -e "$target" ]; then
-    fail "已存在 $target（非本应用创建），请先备份并移走后重新安装"
+    log "WARN: $target already exists, reusing it instead of linking"
+    mkdir -p "$target/db" "$target/certs" 2>/dev/null
+    if [ -n "${TRIM_UID:-}" ] && [ -n "${TRIM_GID:-}" ]; then
+      chown "$TRIM_UID:$TRIM_GID" "$target" "$target/db" "$target/certs" 2>/dev/null
+    fi
+    return 0
   fi
-  ln -s "$source" "$target" || fail "无法创建链接 $target"
+  if ln -s "$source" "$target" 2>>"$TRACE"; then
+    log "link ok: $target -> $source"
+  else
+    log "WARN: cannot link $target, reusing directory"
+    mkdir -p "$target/db" "$target/certs" 2>/dev/null
+    if [ -n "${TRIM_UID:-}" ] && [ -n "${TRIM_GID:-}" ]; then
+      chown "$TRIM_UID:$TRIM_GID" "$target" "$target/db" "$target/certs" 2>/dev/null
+    fi
+  fi
+  return 0
 }
-
-if [ ! -s "$DATA/certs/api.crossdesk.cn_bundle.crt" ] || [ ! -s "$DATA/certs/api.crossdesk.cn.key" ]; then
-  bash "$APP/certs/generate_certs.sh" "$public_ip" "$DATA/certs" "$internal_ip" || fail "自签证书生成失败"
-fi
 
 link_path /var/lib/crossdesk "$DATA"
 link_path /var/log/crossdesk "$LOG"
 
 if [ -n "${TRIM_UID:-}" ] && [ -n "${TRIM_GID:-}" ]; then
-  chown -R "$TRIM_UID:$TRIM_GID" "$DATA" "$LOG" "$VAR/run" 2>/dev/null || true
-  chown -R "$TRIM_UID:$TRIM_GID" "$ETC" 2>/dev/null || true
+  chown -R "$TRIM_UID:$TRIM_GID" "$DATA" "$LOG" "$VAR/run" 2>/dev/null
+  chown -R "$TRIM_UID:$TRIM_GID" "$ETC" 2>/dev/null
 fi
 
 # Publish the client root certificate and the initial admin credentials.
@@ -85,8 +123,9 @@ SHARE=""
 if [ -n "${TRIM_DATA_SHARE_PATHS:-}" ]; then
   SHARE="${TRIM_DATA_SHARE_PATHS%%:*}"
 fi
+log "share path: ${SHARE:-none}"
 if [ -n "$SHARE" ] && [ -d "$SHARE" ]; then
-  cp -f "$DATA/certs/api.crossdesk.cn_root.crt" "$SHARE/api.crossdesk.cn_root.crt" 2>/dev/null || true
+  cp -f "$DATA/certs/api.crossdesk.cn_root.crt" "$SHARE/api.crossdesk.cn_root.crt" 2>/dev/null
   {
     echo "CrossDesk 服务端"
     echo "管理后台：https://<NAS 地址>:9099/admin"
@@ -97,11 +136,12 @@ if [ -n "$SHARE" ] && [ -d "$SHARE" ]; then
       echo "管理员密码：安装时填写，如遗忘可在 $ENV_FILE 中查看或修改后重启应用"
     fi
     echo "客户端根证书：api.crossdesk.cn_root.crt（需导入客户端信任库）"
-  } > "$SHARE/初始登录信息.txt" 2>/dev/null || true
+  } > "$SHARE/初始登录信息.txt" 2>/dev/null
   if [ -n "${TRIM_UID:-}" ] && [ -n "${TRIM_GID:-}" ]; then
-    chown "$TRIM_UID:$TRIM_GID" "$SHARE/初始登录信息.txt" 2>/dev/null || true
+    chown "$TRIM_UID:$TRIM_GID" "$SHARE/初始登录信息.txt" 2>/dev/null
   fi
-  chmod 644 "$SHARE/初始登录信息.txt" "$SHARE/api.crossdesk.cn_root.crt" 2>/dev/null || true
+  chmod 644 "$SHARE/初始登录信息.txt" "$SHARE/api.crossdesk.cn_root.crt" 2>/dev/null
 fi
 
+log "install done"
 exit 0
