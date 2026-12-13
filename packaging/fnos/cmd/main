@@ -40,11 +40,15 @@ detect_ip() {
 }
 
 run_as_app() {
-  if [ "$(id -u)" -eq 0 ] && [ -n "${TRIM_UID:-}" ] && [ -n "${TRIM_GID:-}" ]; then
-    if command -v setpriv >/dev/null 2>&1; then
-      exec setpriv --reuid="$TRIM_UID" --regid="$TRIM_GID" --init-groups -- "$@"
-    else
+  if [ "$(id -u)" -eq 0 ]; then
+    if [ -n "${TRIM_UID:-}" ] && [ "$TRIM_UID" != "0" ] && [ -n "${TRIM_GID:-}" ]; then
+      if command -v setpriv >/dev/null 2>&1; then
+        exec setpriv --reuid="$TRIM_UID" --regid="$TRIM_GID" --init-groups -- "$@"
+      fi
       exec runuser -u "${TRIM_USERNAME:-crossdesk}" -- "$@"
+    fi
+    if [ -n "${TRIM_USERNAME:-}" ] && command -v runuser >/dev/null 2>&1; then
+      exec runuser -u "$TRIM_USERNAME" -- "$@"
     fi
   fi
   exec "$@"

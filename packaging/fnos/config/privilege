@@ -1,5 +1,7 @@
 {
   "defaults": {
-    "run-as": "package"
-  }
+    "run-as": "root"
+  },
+  "username": "crossdesk",
+  "groupname": "crossdesk"
 }

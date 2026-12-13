@@ -23,7 +23,7 @@ fail() {
 [ -n "$APP" ] && [ -n "$ETC" ] && [ -n "$VAR" ] || fail "缺少应用目录环境变量"
 
 mkdir -p "$VAR" 2>/dev/null
-log "install start: APP=$APP ETC=$ETC VAR=$VAR uid=${TRIM_UID:-none}"
+log "install start: APP=$APP ETC=$ETC VAR=$VAR run_uid=$(id -u) app_uid=${TRIM_UID:-none}"
 
 mkdir -p "$DATA/db" "$DATA/certs" "$LOG/coturn" "$VAR/run" || fail "无法创建应用数据目录"
 
