@@ -1,0 +1,33 @@
+[
+  {
+    "stepTitle": "CrossDesk 设置",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "留空的项保持当前值。保存后应用会自动重启；修改公网 IP 会用原根证书重签服务端证书，客户端无需重新导入根证书。"
+      },
+      {
+        "type": "password",
+        "field": "wizard_admin_password",
+        "label": "管理员密码（留空不修改）",
+        "rules": [
+          {
+            "pattern": "^$|^.{8,}$",
+            "message": "至少 8 位，或留空"
+          }
+        ]
+      },
+      {
+        "type": "text",
+        "field": "wizard_external_ip",
+        "label": "公网 IP（留空不修改）",
+        "rules": [
+          {
+            "pattern": "^$|^[0-9a-fA-F:.]+$",
+            "message": "填写 IPv4 / IPv6 地址，或留空"
+          }
+        ]
+      }
+    ]
+  }
+]

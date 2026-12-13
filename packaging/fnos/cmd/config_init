@@ -1,3 +1,26 @@
 #!/bin/bash
-# No configuration wizard is defined for this app.
+# Runs before application settings are applied. Validate before anything moves.
+set -u
+
+fail() {
+  echo "$1" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+  exit 1
+}
+
+[ -n "${TRIM_PKGETC:-}" ] || fail "缺少应用配置目录"
+[ -f "$TRIM_PKGETC/crossdesk.env" ] || fail "配置文件缺失，请重新安装应用"
+
+password="${wizard_admin_password:-}"
+external_ip="${wizard_external_ip:-}"
+
+if [ -n "$password" ] && [ "${#password}" -lt 8 ]; then
+  fail "管理员密码至少 8 位"
+fi
+
+if [ -n "$external_ip" ]; then
+  case "$external_ip" in
+    *[!0-9a-fA-F:.]*) fail "公网 IP 格式不正确" ;;
+  esac
+fi
+
 exit 0

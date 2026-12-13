@@ -135,6 +135,7 @@ stage() {
   cp -a "$REPO/src/admin/web" "$stage/app/server/admin"
   mkdir -p "$stage/app/certs"
   install -m 0755 "$ROOT/assets/generate_certs.sh" "$stage/app/certs/generate_certs.sh"
+  install -m 0755 "$ROOT/assets/renew_server_cert.sh" "$stage/app/certs/renew_server_cert.sh"
   cp -a "$CACHE/coturn/$arch/bin" "$CACHE/coturn/$arch/lib" "$stage/app/turn/"
 
   awk -v v="$VERSION" -v p="$platform" '
@@ -148,13 +149,13 @@ stage() {
   python3 - "$stage" <<'PY'
 import json, os, sys
 stage = sys.argv[1]
-for rel in ("config/privilege", "config/resource", "app/ui/config", "wizard/install"):
+for rel in ("config/privilege", "config/resource", "app/ui/config", "wizard/install", "wizard/config"):
     with open(os.path.join(stage, rel), encoding="utf-8") as fh:
         json.load(fh)
 required = ["manifest", "ICON.PNG", "ICON_256.PNG", "app", "cmd", "wizard",
             "cmd/main", "cmd/install_callback", "app/ui/config",
             "app/server/crossdesk_server", "app/server/admin/index.html",
-            "app/certs/generate_certs.sh", "app/turn/bin/turnserver"]
+            "app/certs/generate_certs.sh", "app/certs/renew_server_cert.sh", "app/turn/bin/turnserver"]
 missing = [p for p in required if not os.path.exists(os.path.join(stage, p))]
 if missing:
     raise SystemExit("missing files: " + ", ".join(missing))

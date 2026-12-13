@@ -1,3 +1,102 @@
 #!/bin/bash
-# No configuration wizard is defined for this app.
+# Runs after application settings are applied.
+set -u
+
+APP="${TRIM_APPDEST:-}"
+ETC="${TRIM_PKGETC:-}"
+VAR="${TRIM_PKGVAR:-}"
+ENV_FILE="$ETC/crossdesk.env"
+CERT_DIR="$VAR/data/certs"
+LOG="${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+
+fail() {
+  echo "$1" > "$LOG"
+  exit 1
+}
+
+[ -n "$APP" ] && [ -n "$ETC" ] && [ -n "$VAR" ] || fail "缺少应用目录环境变量"
+[ -f "$ENV_FILE" ] || fail "配置文件缺失，请重新安装应用"
+
+set -a
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+set +a
+
+new_password="${wizard_admin_password:-}"
+new_external_ip="${wizard_external_ip:-}"
+
+changed=0
+cert_changed=0
+
+if [ -n "$new_password" ]; then
+  [ "${#new_password}" -ge 8 ] || fail "管理员密码至少 8 位"
+  ADMIN_PASSWORD="$new_password"
+  changed=1
+fi
+
+if [ -n "$new_external_ip" ] && [ "$new_external_ip" != "${EXTERNAL_IP:-}" ]; then
+  case "$new_external_ip" in
+    *[!0-9a-fA-F:.]*) fail "公网 IP 格式不正确" ;;
+  esac
+  EXTERNAL_IP="$new_external_ip"
+  COTURN_PUBLIC_HOST="$new_external_ip"
+  changed=1
+  cert_changed=1
+fi
+
+[ "$changed" = "1" ] || exit 0
+
+MAIN="$(dirname "$APP")/cmd/main"
+[ -x "$MAIN" ] && "$MAIN" stop >/dev/null 2>&1
+
+if [ "$cert_changed" = "1" ]; then
+  if [ -s "$CERT_DIR/api.crossdesk.cn_root.key" ]; then
+    bash "$APP/certs/renew_server_cert.sh" "$CERT_DIR" "$EXTERNAL_IP" "${INTERNAL_IP:-}" \
+      || fail "服务端证书重签失败"
+  else
+    bash "$APP/certs/generate_certs.sh" "$EXTERNAL_IP" "$CERT_DIR" "${INTERNAL_IP:-}" \
+      || fail "服务端证书生成失败"
+    echo "根证书已重新生成，客户端需要重新导入共享目录中的 api.crossdesk.cn_root.crt" > "$LOG"
+  fi
+fi
+
+umask 077
+{
+  printf 'CROSSDESK_SERVER_PORT=%q\n' "${CROSSDESK_SERVER_PORT:-9099}"
+  printf 'CROSSDESK_ADMIN_SESSION_HOURS=%q\n' "${CROSSDESK_ADMIN_SESSION_HOURS:-8}"
+  printf 'ADMIN_USERNAME=%q\n' "${ADMIN_USERNAME:-admin}"
+  printf 'ADMIN_PASSWORD=%q\n' "${ADMIN_PASSWORD:-}"
+  printf 'INTERNAL_IP=%q\n' "${INTERNAL_IP:-}"
+  printf 'EXTERNAL_IP=%q\n' "${EXTERNAL_IP:-}"
+  printf 'COTURN_PUBLIC_HOST=%q\n' "${COTURN_PUBLIC_HOST:-}"
+  printf 'COTURN_PORT=%q\n' "${COTURN_PORT:-3478}"
+  printf 'COTURN_REALM=%q\n' "${COTURN_REALM:-crossdesk}"
+  printf 'COTURN_AUTH_SECRET=%q\n' "${COTURN_AUTH_SECRET:-}"
+} > "$ENV_FILE.tmp" || fail "无法写入配置文件"
+mv "$ENV_FILE.tmp" "$ENV_FILE"
+umask 022
+
+if [ -n "${TRIM_UID:-}" ] && [ -n "${TRIM_GID:-}" ]; then
+  chown "$TRIM_UID:$TRIM_GID" "$ENV_FILE" 2>/dev/null || true
+fi
+
+# Do not leave a stale password behind in the shared note.
+SHARE=""
+if [ -n "${TRIM_DATA_SHARE_PATHS:-}" ]; then
+  SHARE="${TRIM_DATA_SHARE_PATHS%%:*}"
+fi
+if [ -n "$new_password" ] && [ -n "$SHARE" ] && [ -f "$SHARE/初始登录信息.txt" ]; then
+  {
+    echo "CrossDesk 服务端"
+    echo "管理后台：https://<NAS 地址>:9099/admin"
+    echo "管理员账号：${ADMIN_USERNAME:-admin}"
+    echo "管理员密码：已通过应用设置更新"
+    echo "客户端根证书：api.crossdesk.cn_root.crt（需导入客户端信任库）"
+  } > "$SHARE/初始登录信息.txt" 2>/dev/null || true
+  chmod 644 "$SHARE/初始登录信息.txt" 2>/dev/null || true
+fi
+
+[ -x "$MAIN" ] || fail "缺少生命周期脚本，无法重启应用"
+"$MAIN" start || fail "应用重启失败，请查看 $VAR/logs/stdout.log"
+
 exit 0

@@ -84,7 +84,11 @@ openssl x509 -req -in "$SERVER_CSR" -CA "$ROOT_CERT" -CAkey "$ROOT_KEY" -CAcreat
 cat "$SERVER_CERT" "$ROOT_CERT" > "$FULLCHAIN_CERT"
 cp "$FULLCHAIN_CERT" "$SERVER_CERT"
 
-rm -f "$ROOT_CERT.srl" "$ROOT_CERT.srl.tmp" "$SAN_CONF" "$ROOT_KEY" "$SERVER_CSR" "$FULLCHAIN_CERT"
+# Keep the root key so later config changes can reissue the server certificate
+# without forcing every client to import a new root CA.
+rm -f "$ROOT_CERT.srl" "$ROOT_CERT.srl.tmp" "$SAN_CONF" "$SERVER_CSR" "$FULLCHAIN_CERT"
+chmod 600 "$ROOT_KEY" "$SERVER_KEY"
+chmod 644 "$ROOT_CERT" "$SERVER_CERT"
 
 echo "Generation complete. Certificates saved to: $OUTPUT_DIR"
 echo "  Client root certificate: $ROOT_CERT"
