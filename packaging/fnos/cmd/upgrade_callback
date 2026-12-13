@@ -1,0 +1,13 @@
+#!/bin/bash
+# Runs after an upgrade is applied. Reuses install_callback, which is idempotent
+# and preserves the existing admin password and TURN secret.
+set -u
+
+APP="${TRIM_APPDEST:-}"
+CALLBACK="$(dirname "${APP:-/}")/cmd/install_callback"
+[ -n "$APP" ] && [ -x "$CALLBACK" ] || {
+  echo "升级回调缺少安装脚本" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+  exit 1
+}
+
+exec bash "$CALLBACK"

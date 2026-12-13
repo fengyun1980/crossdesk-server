@@ -1,0 +1,11 @@
+#!/bin/bash
+# Runs before uninstall: stop both daemons while their files still exist.
+set -u
+
+APP="${TRIM_APPDEST:-}"
+MAIN="$(dirname "${APP:-/}")/cmd/main"
+if [ -n "$APP" ] && [ -x "$MAIN" ]; then
+  "$MAIN" stop >/dev/null 2>&1 || true
+fi
+
+exit 0

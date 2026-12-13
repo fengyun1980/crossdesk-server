@@ -1,0 +1,18 @@
+appname=crossdesk
+version=1.1.50
+display_name=CrossDesk 服务端
+desc=为 CrossDesk 客户端提供设备注册、在线状态、远控信令与 TURN 中继，内置 Web 管理后台。
+source=thirdparty
+platform=x86
+
+maintainer=CrossDesk
+maintainer_url=https://github.com/kunkundi/crossdesk-server
+
+os_min_version=1.2.0
+
+desktop_uidir=ui
+desktop_applaunchname=crossdesk.admin
+
+service_port=9099
+ctl_stop=true
+changelog=首个飞牛原生版本：内置信令服务、管理后台与 Coturn 中继。

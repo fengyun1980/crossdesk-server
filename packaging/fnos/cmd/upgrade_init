@@ -1,0 +1,10 @@
+#!/bin/bash
+# Runs before an upgrade is applied.
+set -u
+
+[ -n "${TRIM_APPDEST:-}" ] && [ -n "${TRIM_PKGETC:-}" ] && [ -n "${TRIM_PKGVAR:-}" ] || {
+  echo "缺少应用目录环境变量" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+  exit 1
+}
+
+exit 0

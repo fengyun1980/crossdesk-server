@@ -1,0 +1,50 @@
+[
+  {
+    "stepTitle": "CrossDesk 服务端",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "管理后台地址为 https://<NAS 地址>:9099/admin。首次访问需在浏览器中信任本机自签证书；证书文件会同步到共享目录 crossdesk/。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_admin_username",
+        "label": "管理员账号",
+        "initValue": "admin",
+        "rules": [
+          {
+            "required": true,
+            "message": "请输入管理员账号"
+          }
+        ]
+      },
+      {
+        "type": "password",
+        "field": "wizard_admin_password",
+        "label": "管理员密码",
+        "rules": [
+          {
+            "required": true,
+            "message": "请输入管理员密码"
+          },
+          {
+            "pattern": "^.{8,}$",
+            "message": "至少 8 位"
+          }
+        ]
+      },
+      {
+        "type": "text",
+        "field": "wizard_external_ip",
+        "label": "公网 IP（可选）",
+        "initValue": "",
+        "rules": [
+          {
+            "pattern": "^$|^[0-9a-fA-F:.]+$",
+            "message": "填写 IPv4 / IPv6 地址，或留空"
+          }
+        ]
+      }
+    ]
+  }
+]

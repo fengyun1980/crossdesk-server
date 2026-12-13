@@ -1,0 +1,155 @@
+#!/bin/bash
+# CrossDesk Server lifecycle for fnOS.
+set -u
+
+# Keep daemons alive when the lifecycle script exits.
+trap '' HUP
+
+APP="${TRIM_APPDEST:-}"
+ETC="${TRIM_PKGETC:-}"
+VAR="${TRIM_PKGVAR:-}"
+ENV_FILE="$ETC/crossdesk.env"
+PID_DIR="$VAR/run"
+LOG_DIR="$VAR/logs"
+SERVER_PID="$PID_DIR/crossdesk.pid"
+TURN_PID="$PID_DIR/coturn.pid"
+
+fail() {
+  echo "$1" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+  exit 1
+}
+
+[ -n "$APP" ] && [ -n "$ETC" ] && [ -n "$VAR" ] || fail "缺少 TRIM_APPDEST/TRIM_PKGETC/TRIM_PKGVAR"
+[ -x "$APP/server/crossdesk_server" ] || fail "服务端程序缺失：$APP/server/crossdesk_server"
+
+if [ -f "$ENV_FILE" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+fi
+
+PORT="${CROSSDESK_SERVER_PORT:-9099}"
+TURN_PORT="${COTURN_PORT:-3478}"
+INTERNAL_IP="${INTERNAL_IP:-}"
+EXTERNAL_IP="${EXTERNAL_IP:-}"
+CERT_DIR="$VAR/data/certs"
+
+detect_ip() {
+  ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}'
+}
+
+run_as_app() {
+  if [ "$(id -u)" -eq 0 ] && [ -n "${TRIM_UID:-}" ] && [ -n "${TRIM_GID:-}" ]; then
+    if command -v setpriv >/dev/null 2>&1; then
+      exec setpriv --reuid="$TRIM_UID" --regid="$TRIM_GID" --init-groups -- "$@"
+    else
+      exec runuser -u "${TRIM_USERNAME:-crossdesk}" -- "$@"
+    fi
+  fi
+  exec "$@"
+}
+
+pid_alive() {
+  [ -f "$1" ] || return 1
+  local pid
+  pid="$(cat "$1" 2>/dev/null)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+stop_pid() {
+  local file="$1" name="$2" pid i
+  pid_alive "$file" || { rm -f "$file"; return 0; }
+  pid="$(cat "$file")"
+  kill "$pid" 2>/dev/null
+  for i in $(seq 1 20); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+  rm -f "$file"
+}
+
+start_turn() {
+  local loader
+  [ -x "$APP/turn/bin/turnserver" ] || return 0
+  loader="$(ls "$APP"/turn/lib/ld-musl-*.so.1 2>/dev/null | head -1)"
+  [ -n "$loader" ] || return 0
+  pid_alive "$TURN_PID" && return 0
+
+  local args=(
+    -n
+    "--listening-port=$TURN_PORT"
+    "--min-port=50000"
+    "--max-port=60000"
+    --fingerprint
+    --use-auth-secret
+    "--static-auth-secret=${COTURN_AUTH_SECRET:-}"
+    "--realm=${COTURN_REALM:-crossdesk}"
+    "--log-file=$LOG_DIR/coturn/turn.log"
+    "--pidfile=$PID_DIR/turnserver.pid"
+    --no-stdout-log
+    --new-log-timestamp
+    --no-multicast-peers
+    --denied-peer-ip=10.0.0.0-10.255.255.255
+    --denied-peer-ip=172.16.0.0-172.31.255.255
+    --denied-peer-ip=192.168.0.0-192.168.255.255
+    --denied-peer-ip=169.254.0.0-169.254.255.255
+    --denied-peer-ip=100.100.100.200
+  )
+  if [ -n "$INTERNAL_IP" ]; then
+    args+=("--listening-ip=$INTERNAL_IP" "--relay-ip=$INTERNAL_IP")
+  fi
+  if [ -n "$EXTERNAL_IP" ] && [ -n "$INTERNAL_IP" ] && [ "$EXTERNAL_IP" != "$INTERNAL_IP" ]; then
+    args+=("--external-ip=$EXTERNAL_IP/$INTERNAL_IP")
+  elif [ -n "$EXTERNAL_IP" ]; then
+    args+=("--external-ip=$EXTERNAL_IP")
+  fi
+  if [ -s "$CERT_DIR/api.crossdesk.cn_bundle.crt" ] && [ -s "$CERT_DIR/api.crossdesk.cn.key" ]; then
+    args+=("--cert=$CERT_DIR/api.crossdesk.cn_bundle.crt" "--pkey=$CERT_DIR/api.crossdesk.cn.key")
+  fi
+
+  if [ -n "${COTURN_AUTH_SECRET:-}" ]; then
+    run_as_app "$loader" --library-path "$APP/turn/lib" \
+      "$APP/turn/bin/turnserver" "${args[@]}" >> "$LOG_DIR/coturn/stdout.log" 2>&1 &
+    echo $! > "$TURN_PID"
+  fi
+}
+
+start_server() {
+  pid_alive "$SERVER_PID" && return 0
+  export CROSSDESK_ADMIN_WEB_DIR="$APP/server/admin"
+  export EXTERNAL_IP="${EXTERNAL_IP:-$INTERNAL_IP}"
+  export COTURN_PORT="$TURN_PORT"
+  run_as_app "$APP/server/crossdesk_server" "$PORT" >> "$LOG_DIR/stdout.log" 2>&1 &
+  echo $! > "$SERVER_PID"
+}
+
+case "${1:-}" in
+  start)
+    mkdir -p "$PID_DIR" "$LOG_DIR/coturn" "$CERT_DIR" 2>/dev/null
+    [ -n "$INTERNAL_IP" ] || INTERNAL_IP="$(detect_ip)"
+    [ -n "${COTURN_AUTH_SECRET:-}" ] || fail "缺少 COTURN_AUTH_SECRET，请重新安装应用"
+    start_turn
+    start_server
+    sleep 2
+    pid_alive "$SERVER_PID" || fail "CrossDesk 服务端启动失败，请查看 $LOG_DIR/stdout.log"
+    if [ -x "$APP/turn/bin/turnserver" ] && ! pid_alive "$TURN_PID"; then
+      echo "[warn] coturn 未启动，TURN 中继不可用；详见 $LOG_DIR/coturn/" >> "$LOG_DIR/stdout.log"
+    fi
+    exit 0
+    ;;
+  stop)
+    stop_pid "$SERVER_PID" "crossdesk"
+    stop_pid "$TURN_PID" "coturn"
+    rm -f "$PID_DIR/turnserver.pid"
+    exit 0
+    ;;
+  status)
+    pid_alive "$SERVER_PID" && exit 0
+    exit 3
+    ;;
+  *)
+    fail "未知命令：${1:-}"
+    ;;
+esac

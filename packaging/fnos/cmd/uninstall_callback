@@ -1,0 +1,17 @@
+#!/bin/bash
+# Runs after uninstall: remove only the system links this package created.
+set -u
+
+VAR="${TRIM_PKGVAR:-}"
+
+remove_link() {
+  local target="$1" source="$2"
+  if [ -L "$target" ] && [ -n "$source" ] && [ "$(readlink "$target")" = "$source" ]; then
+    rm -f "$target"
+  fi
+}
+
+remove_link /var/lib/crossdesk "$VAR/data"
+remove_link /var/log/crossdesk "$VAR/logs"
+
+exit 0
